@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+build/
+dist/
+*.egg-info/
+venv/
+env/
+.steam-icon-downloader/
+steam_icons/
+chromedriver_*/
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
