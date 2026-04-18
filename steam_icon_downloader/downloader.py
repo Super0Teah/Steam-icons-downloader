@@ -1,271 +1,465 @@
 import os
 import re
 import time
-import subprocess
-import urllib.request
-import zipfile
-import json
 import random
-from typing import Optional, Tuple
+import platform
+import subprocess
+import shutil
+import urllib.request
+from pathlib import Path
+from typing import Optional
 
-import pyautogui
-import pygetwindow as gw
-import undetected_chromedriver as uc
+from selenium import webdriver
+from selenium.webdriver.edge.service import Service as EdgeService
+from selenium.webdriver.edge.options import Options as EdgeOptions
+from selenium.webdriver.chrome.service import Service as ChromeService
+from selenium.webdriver.chrome.options import Options as ChromeOptions
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
+from selenium.common.exceptions import WebDriverException
 
-from .config import Config
+from .config import Config, BROWSER_REGISTRY, EXCLUDED_BROWSERS
+
+
+STEALTH_ARGS = [
+    "--no-first-run",
+    "--disable-extensions",
+    "--no-sandbox",
+    "--disable-gpu",
+    "--disable-dev-shm-usage",
+    "--disable-blink-features=AutomationControlled",
+    "--disable-infobars",
+    "--disable-popup-blocking",
+    "--window-position=0,0",
+    "--window-size=1920,1080",
+    "--lang=en-US,en;q=0.9",
+]
+
+HUMAN_DELAYS = {
+    "page_load": (2.5, 4.5),
+    "scroll": (0.3, 0.8),
+    "between_apps": (1.5, 3.5),
+}
+
+
+class BrowserNotFoundError(Exception):
+    pass
 
 
 class SteamIconDownloader:
     def __init__(self, config: Config):
         self.config = config
-        self.steam_path = config.get('steam_path')
-        self.browser_binary = config.get('browser_binary')
-        self.output_dir = os.path.join(self.steam_path, "steam", "games") if self.steam_path else "steam_icons"
-        
-        os.makedirs(self.output_dir, exist_ok=True)
-        pyautogui.FAILSAFE = True
-        pyautogui.PAUSE = 0.4
-    
-    def kill_brave(self):
-        """Kill Brave browser"""
-        subprocess.run(["taskkill", "/F", "/IM", "brave.exe"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.steam_path = config.get("steam_path")
+        self.browser_binary = config.get("browser_binary")
+        self.platform = platform.system()
+        self.output_dir = (
+            Path(self.steam_path) / "steam" / "games"
+            if self.steam_path
+            else Path("steam_icons")
+        )
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.history_file = self.output_dir / "steam_icon_downloader_history.txt"
+        self.downloaded_appids = set()
+        if self.history_file.exists():
+            self.downloaded_appids = set(self.history_file.read_text("utf-8").splitlines())
+
+        self.paused = False
+        self.stop_requested = False
+        self.stats_callback = None
+
+    def _active_browser_name(self) -> Optional[str]:
+        if not self.browser_binary:
+            return None
+        lower_bin = self.browser_binary.lower()
+        for name in ("thorium", "vivaldi", "opera", "brave", "edge", "yandex", "chromium", "chrome"):
+            if name in lower_bin:
+                return name
+        return "chrome"
+
+    def get_browser_path(self, browser_name: str) -> Optional[str]:
+        sys_os = platform.system()
+        paths = BROWSER_REGISTRY.get(sys_os, {}).get(browser_name, [])
+        for path in paths:
+            if os.path.exists(path):
+                return str(path)
+        return None
+
+    def detect_browser_binary(self) -> Optional[str]:
+        platform_browsers = BROWSER_REGISTRY.get(self.platform, {})
+
+        for browser_name in ("chrome", "brave", "edge", "opera", "opera_gx", "vivaldi", "thorium", "chromium", "yandex"):
+            if browser_name in EXCLUDED_BROWSERS:
+                continue
+            for candidate in platform_browsers.get(browser_name, []):
+                candidate = str(candidate)
+                if self.platform == "Linux":
+                    resolved = shutil.which(candidate)
+                    if resolved:
+                        return resolved
+                else:
+                    if Path(candidate).exists():
+                        return candidate
+
+        return None
+
+    def _kill_browser_process(self, process_name: str) -> None:
+        if self.platform == "Windows":
+            subprocess.run(
+                ["taskkill", "/F", "/IM", process_name],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        else:
+            subprocess.run(
+                ["pkill", "-f", process_name],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         time.sleep(2)
-    
-    def get_browser_version(self) -> str:
-        """Get browser version (Chrome or Brave)"""
+
+    def kill_browser(self) -> None:
+        process_map = {
+            "brave": "brave.exe" if self.platform == "Windows" else "brave",
+            "chrome": "chrome.exe" if self.platform == "Windows" else "google-chrome",
+            "edge": "msedge.exe" if self.platform == "Windows" else "microsoft-edge",
+            "opera": "opera.exe" if self.platform == "Windows" else "opera",
+            "vivaldi": "vivaldi.exe" if self.platform == "Windows" else "vivaldi",
+            "thorium": "thorium.exe" if self.platform == "Windows" else "thorium",
+            "chromium": "chrome.exe" if self.platform == "Windows" else "chromium",
+            "yandex": "browser.exe" if self.platform == "Windows" else "yandex-browser",
+        }
+        name = self._active_browser_name()
+        if name and name in process_map:
+            self._kill_browser_process(process_map[name])
+
+    def _build_driver(self) -> webdriver.Remote:
+        browser_name = self._active_browser_name()
+
         try:
-            output = subprocess.check_output(
-                f'wmic datafile where name="{self.browser_binary.replace(chr(92), chr(92)*2)}" get Version /value',
-                shell=True
-            ).decode()
-            version = re.search(r"Version=([\d.]+)", output).group(1)
-            return version
-        except:
-            return "1.0.0"
-    
-    def get_chromedriver(self, version: str) -> str:
-        """Download matching ChromeDriver"""
-        major = version.split(".")[0]
-        dest_dir = os.path.join(os.environ["TEMP"], f"chromedriver_{major}")
-        driver_path = os.path.join(dest_dir, "chromedriver.exe")
-        
-        if os.path.exists(driver_path):
-            print("  ChromeDriver cached")
-            return driver_path
-        
-        os.makedirs(dest_dir, exist_ok=True)
-        
-        url = "https://googlechromelabs.github.io/chrome-for-testing/known-good-versions-with-downloads.json"
-        print("  Fetching ChromeDriver...")
-        with urllib.request.urlopen(url) as r:
-            data = json.load(r)
-        
-        match_url = None
-        for entry in reversed(data["versions"]):
-            if entry["version"].startswith(f"{major}."):
-                for dl in entry.get("downloads", {}).get("chromedriver", []):
-                    if dl["platform"] == "win64":
-                        match_url = dl["url"]
-                        break
-            if match_url:
-                break
-        
-        if not match_url:
-            raise RuntimeError(f"No ChromeDriver for version {version}")
-        
-        zip_path = os.path.join(dest_dir, "chromedriver.zip")
-        print("  Downloading ChromeDriver...")
-        urllib.request.urlretrieve(match_url, zip_path)
-        
-        with zipfile.ZipFile(zip_path, "r") as z:
-            for member in z.namelist():
-                if member.endswith("chromedriver.exe"):
-                    with z.open(member) as src, open(driver_path, "wb") as dst:
-                        dst.write(src.read())
-                    break
-        
-        return driver_path
-    
+            from webdriver_manager.chrome import ChromeDriverManager
+            from webdriver_manager.microsoft import EdgeChromiumDriverManager
+            from webdriver_manager.core.os_manager import ChromeType
+            use_webdriver_manager = True
+        except ImportError:
+            use_webdriver_manager = False
+
+        if browser_name == "edge":
+            options = EdgeOptions()
+            for arg in STEALTH_ARGS:
+                options.add_argument(arg)
+            options.add_argument("--inprivate")
+            options.add_experimental_option("excludeSwitches", ["enable-automation"])
+            options.add_experimental_option("useAutomationExtension", False)
+            if self.browser_binary:
+                options.binary_location = self.browser_binary
+
+            if use_webdriver_manager:
+                try:
+                    edge_url = "https://msedgedriver.microsoft.com"
+                    latest_url = f"{edge_url}/LATEST_RELEASE"
+                    service = EdgeService(EdgeChromiumDriverManager(url=edge_url, latest_release_url=latest_url).install())
+                    driver = webdriver.Edge(service=service, options=options)
+                except Exception as e:
+                    print(f"  Warning: webdriver-manager failed ({e}), relying on native Selenium Manager...")
+                    driver = webdriver.Edge(options=options)
+            else:
+                driver = webdriver.Edge(options=options)
+
+        else:
+            options = ChromeOptions()
+            for arg in STEALTH_ARGS:
+                options.add_argument(arg)
+            options.add_experimental_option("excludeSwitches", ["enable-automation"])
+            options.add_experimental_option("useAutomationExtension", False)
+            if self.browser_binary:
+                options.binary_location = self.browser_binary
+
+            if use_webdriver_manager:
+                try:
+                    if browser_name == "brave":
+                        service = ChromeService(ChromeDriverManager(chrome_type=ChromeType.BRAVE).install())
+                    elif browser_name == "chromium":
+                        service = ChromeService(ChromeDriverManager(chrome_type=ChromeType.CHROMIUM).install())
+                    else:
+                        service = ChromeService(ChromeDriverManager().install())
+                    driver = webdriver.Chrome(service=service, options=options)
+                except Exception as e:
+                    print(f"  Warning: webdriver-manager failed ({e}), relying on native Selenium Manager...")
+                    driver = webdriver.Chrome(options=options)
+            else:
+                driver = webdriver.Chrome(options=options)
+
+        driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {
+            "source": "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
+        })
+
+        return driver
+
     def get_libraries(self) -> list:
-        """Get Steam library paths"""
-        libs = [os.path.join(self.steam_path, "steamapps")]
-        lib_file = os.path.join(self.steam_path, "steamapps", "libraryfolders.vdf")
-        
+        base = Path(self.steam_path) / "steamapps"
+        libs = {str(base)}
+        lib_file = base / "libraryfolders.vdf"
+
         try:
-            if os.path.exists(lib_file):
-                with open(lib_file, "r", encoding="utf-8", errors="ignore") as f:
-                    content = f.read()
-                for path in re.findall(r'"path"\s+"(.+?)"', content):
-                    steamapps = os.path.join(path.replace("\\\\", "\\"), "steamapps")
-                    if os.path.exists(steamapps):
-                        libs.append(steamapps)
+            content = lib_file.read_text(encoding="utf-8", errors="ignore")
+            for raw_path in re.findall(r'"path"\s+"(.+?)"', content):
+                candidate = Path(raw_path.replace("\\\\", "\\")) / "steamapps"
+                if candidate.exists():
+                    libs.add(str(candidate))
         except Exception as e:
-            print(f"Warning: Error reading Steam libraries: {e}")
-        
-        return list(set(libs))
-    
+            print(f"Warning: Could not read Steam libraries: {e}")
+
+        return list(libs)
+
     def get_appids(self) -> list:
-        """Get all Steam app IDs"""
-        appids = []
+        seen = set()
         for lib in self.get_libraries():
             try:
-                for file in os.listdir(lib):
-                    if file.startswith("appmanifest_") and file.endswith(".acf"):
-                        appid = file[len("appmanifest_"):-len(".acf")]
-                        appids.append(appid)
-            except:
+                for file_name in os.listdir(lib):
+                    if file_name.startswith("appmanifest_") and file_name.endswith(".acf"):
+                        appid = file_name[len("appmanifest_"):-len(".acf")]
+                        seen.add(appid)
+            except OSError:
                 pass
-        return list(set(appids))
-    
-    def find_and_click_icon(self, driver: uc.Chrome) -> Tuple[bool, Optional[str]]:
-        """Find clienticon URL"""
+        return list(seen)
+
+    def _human_delay(self, category: str = "generic") -> None:
+        low, high = HUMAN_DELAYS.get(category, (1.0, 2.0))
+        time.sleep(random.uniform(low, high))
+
+    def _handle_cloudflare(self, driver: webdriver.Remote) -> None:
+        try:
+            if "Just a moment" in driver.title or len(driver.find_elements(By.ID, "challenge-stage")) > 0:
+                print("    [CF] Cloudflare detected, attempting to click Turnstile...")
+                self._human_delay("page_load")
+                self._human_delay()
+
+                iframes = driver.find_elements(By.TAG_NAME, "iframe")
+                for iframe in iframes:
+                    src = iframe.get_attribute("src")
+                    if src and "cloudflare" in src.lower():
+                        driver.switch_to.frame(iframe)
+                        self._human_delay()
+
+                        try:
+                            challenge = driver.find_elements(By.XPATH, "//*[@id='challenge-stage'] | //input[@type='checkbox']")
+                            if challenge:
+                                time.sleep(random.uniform(0.5, 1.2))
+                                challenge[0].click()
+                                time.sleep(random.uniform(0.3, 0.8))
+                            else:
+                                body = driver.find_element(By.TAG_NAME, "body")
+                                body.click()
+                        except Exception:
+                            pass
+
+                        driver.switch_to.default_content()
+                        self._human_delay("page_load")
+                        break
+        except Exception:
+            try:
+                driver.switch_to.default_content()
+            except Exception:
+                pass
+
+    def _random_scroll(self, driver: webdriver.Remote) -> None:
+        amount = random.randint(200, 450)
+        driver.execute_script(f"window.scrollBy(0, {amount});")
+        self._human_delay("scroll")
+
+    def find_icon_url(self, driver: webdriver.Remote) -> Optional[str]:
         driver.execute_script("window.scrollTo(0, 0);")
         time.sleep(1.2)
-        
-        for i in range(80):
+
+        for _ in range(80):
             try:
-                # Look for the specific clienticon row
                 rows = driver.find_elements(By.CSS_SELECTOR, "tr")
                 for row in rows:
                     cells = row.find_elements(By.TAG_NAME, "td")
                     for cell in cells:
                         if cell.text.strip().lower() == "clienticon":
-                            # Found the clienticon label, now get the link in the same row
-                            links = row.find_elements(By.TAG_NAME, "a")
-                            if links:
-                                href = links[0].get_attribute("href")
-                                # Make sure it's actually an icon URL
-                                if href and href.endswith('.ico'):
-                                    print(f"  Found clienticon: {href}")
-                                    return True, href
-                
-                # If we can't find the specific row, try a more targeted search
-                # Look for table cells containing "clienticon" and then find links nearby
-                clienticon_cells = driver.find_elements(By.XPATH, "//td[contains(text(), 'clienticon')]")
-                for cell in clienticon_cells:
-                    # Get the parent row
+                            for link in row.find_elements(By.TAG_NAME, "a"):
+                                href = link.get_attribute("href")
+                                if href and href.endswith(".ico"):
+                                    return href
+
+                for cell in driver.find_elements(By.XPATH, "//td[contains(text(), 'clienticon')]"):
                     row = cell.find_element(By.XPATH, "..")
-                    links = row.find_elements(By.TAG_NAME, "a")
-                    for link in links:
+                    for link in row.find_elements(By.TAG_NAME, "a"):
                         href = link.get_attribute("href")
-                        if href and href.endswith('.ico'):
-                            print(f"  Found clienticon (xpath): {href}")
-                            return True, href
-            
-            except Exception as e:
-                print(f"  Warning during search: {e}")
-            
-            current_scroll = driver.execute_script("return window.scrollY;")
-            max_scroll = driver.execute_script("return document.body.scrollHeight - window.innerHeight;")
-            
-            if current_scroll >= max_scroll:
+                        if href and href.endswith(".ico"):
+                            return href
+
+            except WebDriverException:
+                pass
+
+            current = driver.execute_script("return window.scrollY;")
+            maximum = driver.execute_script("return document.body.scrollHeight - window.innerHeight;")
+
+            if current >= maximum:
                 break
-            
-            driver.execute_script("window.scrollBy(0, 300);")
-            time.sleep(random.uniform(0.4, 0.8))
-        
-        print("  No clienticon found on page")
-        return False, None
-    
-    def process_app(self, driver: uc.Chrome, appid: str) -> str:
-        """Download icon for app"""
+
+            self._random_scroll(driver)
+
+        return None
+
+    def process_app(self, driver: webdriver.Remote, appid: str) -> str:
         try:
             driver.get(f"https://steamdb.info/app/{appid}/info/")
-            WebDriverWait(driver, 20).until(EC.presence_of_element_located((By.TAG_NAME, "table")))
-            time.sleep(random.uniform(2.5, 4.0))
-            
-            found, icon_url = self.find_and_click_icon(driver)
-            
-            if not found or not icon_url:
+            self._human_delay("page_load")
+
+            self._handle_cloudflare(driver)
+
+            WebDriverWait(driver, 20).until(
+                EC.presence_of_element_located((By.TAG_NAME, "table"))
+            )
+            self._human_delay("page_load")
+
+            icon_url = self.find_icon_url(driver)
+
+            if not icon_url:
                 return f"Fail {appid} - icon not found"
-            
-            # Extract filename from URL instead of using appid.ico
-            filename = icon_url.split('/')[-1]
-            dest_file = os.path.join(self.output_dir, filename)
-            
-            if os.path.exists(dest_file):
+
+            filename = icon_url.split("/")[-1]
+            dest_file = self.output_dir / filename
+
+            if dest_file.exists():
                 return f"Skip {appid}"
-            
-            # Debug: show what URL we're downloading
-            print(f"  URL: {icon_url[:60]}...")
-            
-            # Download and save with original filename
-            urllib.request.urlretrieve(icon_url, dest_file)
-            
-            # Verify file was created
-            if os.path.exists(dest_file):
-                return f"OK   {appid}"
-            else:
-                return f"Err  {appid} - file not saved"
-            
-            time.sleep(30)
-        
+
+            urllib.request.urlretrieve(icon_url, str(dest_file))
+
+            return f"OK   {appid}" if dest_file.exists() else f"Err  {appid} - file not saved"
+
         except Exception as e:
+            err_msg = str(e).lower()
+            if "disconnected" in err_msg or "no such window" in err_msg or "cannot determine loading status" in err_msg or "target window already closed" in err_msg or "refused" in err_msg:
+                print("\n[!] Browser window forcibly closed by user. Terminating...")
+                raise e
             return f"Err  {appid}: {e}"
-    
-    def run(self) -> None:
-        """Main execution"""
+
+    def run(self, force_browser_name=None) -> None:
         if not self.steam_path:
             print("ERROR: Steam installation not found")
             return
-        
+
+        if force_browser_name and force_browser_name != "Auto-detect":
+            path = self.get_browser_path(force_browser_name)
+            if path:
+                self.browser_binary = path
+                print(f"[*] Overriding config: Forcing browser engine to '{force_browser_name}'")
+            else:
+                print(f"ERROR: Could not locate the '{force_browser_name}' browser on your computer. Make sure it's installed or select auto-detect.")
+                return
+        elif not self.browser_binary:
+            self.browser_binary = self.detect_browser_binary()
+
         if not self.browser_binary:
-            print("ERROR: Chrome/Brave browser not found")
+            print("ERROR: No supported browser found in the registry. Install a Chromium-based browser.")
             return
-        
+
         print("Starting Steam icon downloader...\n")
-        self.kill_brave()
-        
+        self.kill_browser()
+
         appids = self.get_appids()
         print(f"Found {len(appids)} games across all Steam libraries\n")
-        
+
         if not appids:
-            print("ERROR: No games found!")
+            print("ERROR: No games found")
             return
-        
-        browser_version = self.get_browser_version()
-        driver_path = self.get_chromedriver(browser_version)
-        
-        options = uc.ChromeOptions()
-        options.add_argument("--no-first-run")
-        options.add_argument("--disable-extensions")
-        options.add_argument("--window-position=0,0")
-        options.add_argument("--window-size=1920,1080")
-        options.add_argument("--no-sandbox")
-        options.add_argument("--disable-gpu")
-        options.add_argument("--disable-dev-shm-usage")
-        
-        # Add Brave profile settings if using Brave
-        if "brave" in self.browser_binary.lower():
-            brave_userdata = r"C:\Users\Jeremi\AppData\Local\BraveSoftware\Brave-Browser\User Data"
-            options.add_argument(f"--user-data-dir={brave_userdata}")
-            options.add_argument("--profile-directory=Default")
-        
+
         print("Initializing browser...")
         try:
-            driver = uc.Chrome(options=options, browser_executable_path=self.browser_binary, driver_executable_path=driver_path)
-        except Exception as e:
-            print(f"ERROR: Failed to create browser driver: {e}")
-            import traceback
-            traceback.print_exc()
+            driver = self._build_driver()
+        except FileNotFoundError as e:
+            print(f"ERROR: {e}")
             return
-        
+        except Exception as e:
+            print(f"ERROR: Failed to initialize browser: {e}")
+            return
+
         time.sleep(2)
-        
+
         try:
-            for i, appid in enumerate(appids, 1):
-                print(f"[{i}/{len(appids)}]", end=" ")
-                self.process_app(driver, appid)
+            pending = [appid for appid in appids if appid not in self.downloaded_appids]
+            already_skipped_count = len(appids) - len(pending)
+            if already_skipped_count > 0:
+                print(f"Skipping {already_skipped_count} games already downloaded (loaded from history).")
+
+            max_retries = 3
+            attempts = {appid: 0 for appid in pending}
+
+            stats = {
+                "downloaded": already_skipped_count,
+                "left": len(pending),
+                "retrying": 0,
+                "errors": 0
+            }
+            active_retries = set()
+
+            def push_stats():
+                if self.stats_callback:
+                    self.stats_callback(stats["downloaded"], stats["left"], stats["retrying"], stats["errors"])
+
+            push_stats()
+
+            i = 1
+            total = len(pending)
+
+            while pending:
+                if self.stop_requested:
+                    print("Execution aborted by user.")
+                    break
+
+                while self.paused:
+                    if self.stop_requested:
+                        break
+                    time.sleep(0.5)
+
+                if self.stop_requested:
+                    break
+
+                appid = pending.pop(0)
+                attempts[appid] += 1
+
+                try:
+                    result = self.process_app(driver, appid)
+                except Exception as fatal_e:
+                    self.stop_requested = True
+                    break
+
+                print(f"[{i}/{total}] [Attempt {attempts[appid]}] {result}")
+
+                if result.startswith("OK") or result.startswith("Skip"):
+                    stats["downloaded"] += 1
+                    active_retries.discard(appid)
+                    self.downloaded_appids.add(appid)
+                    with open(self.history_file, "a", encoding="utf-8") as f:
+                        f.write(f"{appid}\n")
+                    i += 1
+                else:
+                    if attempts[appid] < max_retries:
+                        print(f"    -> Queued {appid} for retry.")
+                        pending.append(appid)
+                        active_retries.add(appid)
+                    else:
+                        print(f"    -> {appid} failed after {max_retries} attempts, giving up.")
+                        active_retries.discard(appid)
+                        stats["errors"] += 1
+                        i += 1
+
+                stats["left"] = len(pending)
+                stats["retrying"] = len(active_retries)
+                push_stats()
+
+                if pending:
+                    self._human_delay("between_apps")
+                    time.sleep(random.uniform(1.0, 3.5))
+
         except Exception as e:
             print(f"ERROR during processing: {e}")
-            import traceback
-            traceback.print_exc()
         finally:
             print("Closing browser...")
             driver.quit()
-        
+
         print("\nComplete!")

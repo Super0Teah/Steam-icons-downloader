@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Build script for creating standalone Steam Icon Downloader executables
+Build script for creating the Steam Icon Downloader GUI executable.
 """
 
 import os
@@ -8,75 +8,63 @@ import sys
 import subprocess
 from pathlib import Path
 
-def build_executable(entry_point, name, description):
-    """Build standalone executable using PyInstaller"""
 
+def build_executable(entry_point, name, windowed=True):
     project_root = Path(__file__).parent
     os.chdir(project_root)
 
-    print(f"Building {description}...")
+    print(f"Building {name}...")
 
     cmd = [
         sys.executable, "-m", "PyInstaller",
-        "--onefile", 
-        "--windowed",  
-        f"--name", name,
-        "--add-data", f"{project_root}/steam_icon_downloader;steam_icon_downloader",  
-        "--hidden-import", "undetected_chromedriver",
-        "--hidden-import", "selenium",
-        "--hidden-import", "selenium.webdriver",
-        "--hidden-import", "selenium.webdriver.common",
-        "--hidden-import", "selenium.webdriver.support",
-        "--hidden-import", "pyautogui",
-        "--hidden-import", "pygetwindow",
-        "--hidden-import", "tkinter",
-        "--hidden-import", "tkinter.ttk",
-        entry_point
+        "--onefile",
+        f"--name={name}",
+        f"--add-data={project_root}/steam_icon_downloader;steam_icon_downloader",
+        "--hidden-import=selenium",
+        "--hidden-import=selenium.webdriver",
+        "--hidden-import=selenium.webdriver.common",
+        "--hidden-import=selenium.webdriver.support",
+        "--hidden-import=webdriver_manager",
+        "--hidden-import=webdriver_manager.chrome",
+        "--hidden-import=webdriver_manager.microsoft",
+        "--hidden-import=customtkinter",
+        "--hidden-import=tkinter",
+        "--hidden-import=tkinter.ttk",
+        "--collect-all=customtkinter",
     ]
 
-    try:
-        result = subprocess.run(cmd, check=True, capture_output=True, text=True)
-        print(f"{description} build completed successfully!")
-        exe_path = project_root / "dist" / f"{name}.exe"
-        if exe_path.exists():
-            size_mb = exe_path.stat().st_size / (1024*1024)
-            print(f"✓ Executable created: dist/{name}.exe ({size_mb:.1f} MB)")
-        else:
-            print("✗ Executable not found")
+    if windowed:
+        cmd.append("--windowed")
 
+    cmd.append(entry_point)
+
+    try:
+        subprocess.run(cmd, check=True)
+        print(f"\n✓ Build complete!")
+        exe = project_root / "dist" / f"{name}.exe"
+        if exe.exists():
+            size_mb = exe.stat().st_size / (1024 * 1024)
+            print(f"  dist/{name}.exe  ({size_mb:.1f} MB)")
     except subprocess.CalledProcessError as e:
-        print(f"{description} build failed: {e}")
-        print(f"STDOUT: {e.stdout}")
-        print(f"STDERR: {e.stderr}")
+        print(f"\n✗ Build failed: {e}")
         return False
 
     return True
 
+
 def main():
-    print("Building Steam Icon Downloader executables...\n")
+    print("Steam Icon Downloader — Build Script\n")
 
-    gui_success = build_executable(
-        "gui_main.py",
-        "SteamIconDownloaderGUI",
-        "Steam Icon Downloader (GUI)"
-    )
+    ok = build_executable("gui_main.py", "SteamIconDownloader", windowed=True)
 
-    console_success = build_executable(
-        "main.py",
-        "SteamIconDownloader",
-        "Steam Icon Downloader (Console)"
-    )
-
-    if gui_success and console_success:
-        print("All builds completed successfully!")
-        print("Executables created in dist/ folder:")
-        print("  - SteamIconDownloaderGUI.exe (with user interface)")
-        print("  - SteamIconDownloader.exe (console version)")
+    if ok:
+        print("\nAll done! Executable is in dist/")
     else:
-        print("\n✗ Some builds failed")
+        print("\nBuild failed.")
         return 1
 
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main())

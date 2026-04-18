@@ -1,50 +1,43 @@
 # Building Steam Icon Downloader
 
-This guide explains how to build the standalone executables from source.
-
 ## Prerequisites
 
-1. Install Python 3.8+ from [python.org](https://python.org)
-2. Install dependencies:
+1. **Python 3.10+** — [python.org](https://python.org)
+2. Install all dependencies:
    ```bash
    pip install -r requirements.txt
    ```
 
-## Building Executables
-
-### GUI Version (Recommended)
+## Quick Build
 
 ```bash
 python build.py
 ```
-# Ass GUI TBH
-This creates:
-- `dist/SteamIconDownloaderGUI.exe` - GUI version with user interface
-- `dist/SteamIconDownloader.exe` - Console version
 
-### Manual Build
+This produces `dist/SteamIconDownloader.exe` — a fully self-contained GUI executable. No Python installation or extra setup required on the target machine.
 
-If you prefer to build manually:
+## Manual Build (PyInstaller)
 
 ```bash
-# GUI Version
-pyinstaller --onefile --windowed --name SteamIconDownloaderGUI \
+pyinstaller --onefile --windowed \
+  --name SteamIconDownloader \
   --add-data "steam_icon_downloader;steam_icon_downloader" \
-  --hidden-import undetected_chromedriver \
   --hidden-import selenium \
-  --hidden-import pyautogui \
-  --hidden-import tkinter \
+  --hidden-import webdriver_manager \
+  --hidden-import webdriver_manager.chrome \
+  --hidden-import webdriver_manager.microsoft \
+  --hidden-import customtkinter \
+  --collect-all customtkinter \
   gui_main.py
-
-# Console Version
-pyinstaller --onefile --name SteamIconDownloader \
-  --add-data "steam_icon_downloader;steam_icon_downloader" \
-  --hidden-import undetected_chromedriver \
-  --hidden-import selenium \
-  --hidden-import pyautogui \
-  main.py
 ```
+
+> **Note:** `--collect-all customtkinter` is required because CustomTkinter ships with data assets (images, themes) that PyInstaller won't discover on its own.
 
 ## Output
 
-Executables will be created in the `dist/` folder
+- `dist/SteamIconDownloader.exe` — the standalone GUI app
+
+## Notes
+
+- The first time the executable runs on a new machine it will automatically download the correct WebDriver for the detected browser via `webdriver-manager`. An internet connection is required for this one-time step.
+- Subsequent runs are instant — the driver is cached locally.

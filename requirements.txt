@@ -1,5 +1,4 @@
-pyautogui==0.9.54
-pygetwindow==0.0.9
-undetected-chromedriver==3.5.4
-selenium==4.15.2
+selenium>=4.15.2
+webdriver-manager>=4.0.0
+customtkinter>=5.2.0
 pyinstaller>=6.10.0

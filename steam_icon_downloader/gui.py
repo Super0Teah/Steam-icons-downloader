@@ -1,237 +1,195 @@
-import tkinter as tk
-from tkinter import ttk, scrolledtext
+import sys
 import threading
-import time
-from steam_icon_downloader.config import Config
-from steam_icon_downloader.downloader import SteamIconDownloader
+import customtkinter
 
 
-class SteamIconDownloaderGUI:
-    def __init__(self, root):
-        self.root = root
-        self.root.title("Steam Icon Downloader")
-        self.root.geometry("600x400")
-        self.root.resizable(True, True)
+class TextboxRedirector:
+    def __init__(self, textbox: customtkinter.CTkTextbox, file_path: str):
+        self.textbox = textbox
+        self.file_path = file_path
+        self.original_stdout = sys.stdout
 
-        # Initialize variables
-        self.is_running = False
-        self.stats = {
-            'total': 0,
-            'processed': 0,
-            'downloaded': 0,
-            'skipped': 0,
-            'errors': 0
-        }
+    def write(self, string):
+        self.original_stdout.write(string)
+        self.textbox.after(0, lambda s=string: self._insert(s))
+        with open(self.file_path, "a", encoding="utf-8") as f:
+            f.write(string)
 
-        self.setup_ui()
-        self.check_requirements()
+    def _insert(self, string):
+        self.textbox.configure(state="normal")
+        self.textbox.insert("end", string)
+        self.textbox.see("end")
+        self.textbox.configure(state="disabled")
 
-    def setup_ui(self):
-        # Main frame
-        main_frame = ttk.Frame(self.root, padding="10")
-        main_frame.grid(row=0, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
-        self.root.columnconfigure(0, weight=1)
-        self.root.rowconfigure(0, weight=1)
+    def flush(self):
+        self.original_stdout.flush()
 
-        # Title
-        title_label = ttk.Label(main_frame, text="Steam Icon Downloader",
-                               font=("Arial", 16, "bold"))
-        title_label.grid(row=0, column=0, columnspan=2, pady=(0, 10))
 
-        # Progress bar
-        self.progress_var = tk.DoubleVar()
-        self.progress_bar = ttk.Progressbar(main_frame, variable=self.progress_var,
-                                           maximum=100, mode='determinate')
-        self.progress_bar.grid(row=1, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=(0, 10))
+class App(customtkinter.CTk):
+    def __init__(self):
+        super().__init__()
+        self.title("Steam Icon Downloader")
+        self.geometry("900x680")
 
-        # Current status
-        status_frame = ttk.LabelFrame(main_frame, text="Current Status", padding="5")
-        status_frame.grid(row=2, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=(0, 10))
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(2, weight=1)
 
-        self.current_app_label = ttk.Label(status_frame, text="Ready to start",
-                                          font=("Arial", 10, "bold"))
-        self.current_app_label.grid(row=0, column=0, sticky=tk.W)
+        # ── Top controls bar ──────────────────────────────────────────────
+        self.top_frame = customtkinter.CTkFrame(self, fg_color="transparent")
+        self.top_frame.grid(row=0, column=0, padx=20, pady=15, sticky="ew")
+        self.top_frame.grid_columnconfigure((0, 1, 2), weight=1)
+        self.top_frame.grid_columnconfigure(3, weight=0)
 
-        self.status_label = ttk.Label(status_frame, text="")
-        self.status_label.grid(row=1, column=0, sticky=tk.W, pady=(5, 0))
+        self.btn_start = customtkinter.CTkButton(
+            self.top_frame, height=40, font=("Helvetica", 14, "bold"),
+            text="Launch Downloader", command=self.start_download
+        )
+        self.btn_start.grid(row=0, column=0, padx=10, pady=10, sticky="ew")
 
-        # Statistics frame
-        stats_frame = ttk.LabelFrame(main_frame, text="Statistics", padding="5")
-        stats_frame.grid(row=3, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=(0, 10))
+        self.btn_pause = customtkinter.CTkButton(
+            self.top_frame, height=40, font=("Helvetica", 14, "bold"),
+            text="Pause", command=self.toggle_pause, state="disabled", fg_color="gray"
+        )
+        self.btn_pause.grid(row=0, column=1, padx=10, pady=10, sticky="ew")
 
-        self.stats_labels = {}
-        stats_info = [
-            ("Total Games", "total"),
-            ("Processed", "processed"),
-            ("Downloaded", "downloaded"),
-            ("Skipped", "skipped"),
-            ("Errors", "errors")
-        ]
+        # Browser dropdown
+        self.browser_var = customtkinter.StringVar(value="Auto-detect")
+        self.browser_dropdown = customtkinter.CTkOptionMenu(
+            self.top_frame,
+            variable=self.browser_var,
+            values=["Auto-detect", "chrome", "brave", "edge",
+                    "opera", "opera_gx", "vivaldi", "thorium", "chromium", "yandex"],
+            height=40, font=("Helvetica", 13)
+        )
+        self.browser_dropdown.grid(row=0, column=2, padx=10, pady=10, sticky="ew")
 
-        for i, (label_text, key) in enumerate(stats_info):
-            ttk.Label(stats_frame, text=f"{label_text}:").grid(row=i, column=0, sticky=tk.W, padx=(0, 10))
-            self.stats_labels[key] = ttk.Label(stats_frame, text="0")
-            self.stats_labels[key].grid(row=i, column=1, sticky=tk.W)
+        self.switch_theme = customtkinter.CTkSwitch(
+            self.top_frame, text="Dark Theme", command=self.change_theme
+        )
+        self.switch_theme.grid(row=0, column=3, padx=20, pady=10)
+        self.switch_theme.select()
 
-        # Log area
-        log_frame = ttk.LabelFrame(main_frame, text="Log", padding="5")
-        log_frame.grid(row=4, column=0, columnspan=2, sticky=(tk.W, tk.E, tk.N, tk.S), pady=(0, 10))
+        # ── Statistics ribbon ─────────────────────────────────────────────
+        self.stat_frame = customtkinter.CTkFrame(self, corner_radius=10)
+        self.stat_frame.grid(row=1, column=0, padx=20, pady=(0, 15), sticky="ew")
+        self.stat_frame.grid_columnconfigure((0, 1, 2, 3), weight=1)
 
-        self.log_text = scrolledtext.ScrolledText(log_frame, height=8, wrap=tk.WORD)
-        self.log_text.grid(row=0, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
-        log_frame.columnconfigure(0, weight=1)
-        log_frame.rowconfigure(0, weight=1)
+        self.lbl_downloaded = customtkinter.CTkLabel(
+            self.stat_frame, text="Downloaded: 0",
+            font=("Helvetica", 15, "bold"), text_color="#2ba34d"
+        )
+        self.lbl_downloaded.grid(row=0, column=0, pady=10)
 
-        # Buttons
-        button_frame = ttk.Frame(main_frame)
-        button_frame.grid(row=5, column=0, columnspan=2, pady=(10, 0))
+        self.lbl_left = customtkinter.CTkLabel(
+            self.stat_frame, text="Left: 0", font=("Helvetica", 15, "bold")
+        )
+        self.lbl_left.grid(row=0, column=1, pady=10)
 
-        self.start_button = ttk.Button(button_frame, text="Start Download",
-                                      command=self.start_download)
-        self.start_button.grid(row=0, column=0, padx=(0, 10))
+        self.lbl_retrying = customtkinter.CTkLabel(
+            self.stat_frame, text="Retrying: 0",
+            font=("Helvetica", 15, "bold"), text_color="#d69224"
+        )
+        self.lbl_retrying.grid(row=0, column=2, pady=10)
 
-        self.stop_button = ttk.Button(button_frame, text="Stop",
-                                     command=self.stop_download, state=tk.DISABLED)
-        self.stop_button.grid(row=0, column=1)
+        self.lbl_errors = customtkinter.CTkLabel(
+            self.stat_frame, text="Errors: 0",
+            font=("Helvetica", 15, "bold"), text_color="#c2571a"
+        )
+        self.lbl_errors.grid(row=0, column=3, pady=10)
 
-        # Configure grid weights
-        main_frame.columnconfigure(1, weight=1)
-        main_frame.rowconfigure(4, weight=1)
+        # ── Live log ──────────────────────────────────────────────────────
+        self.log_box = customtkinter.CTkTextbox(self, font=("Consolas", 13), wrap="word")
+        self.log_box.grid(row=2, column=0, padx=20, pady=(0, 20), sticky="nsew")
+        self.log_box.configure(state="disabled")
 
-    def check_requirements(self):
-        """Check if Steam and browser are detected"""
-        try:
-            config = Config()
-            if not config.get('steam_path'):
-                self.log_message("WARNING: Steam installation not found")
-                self.start_button.config(state=tk.DISABLED)
-            else:
-                self.log_message(f"Steam found at: {config.get('steam_path')}")
+        sys.stdout = TextboxRedirector(self.log_box, "downloader_run.log")
+        sys.stderr = sys.stdout
 
-            if not config.get('browser_binary'):
-                self.log_message("WARNING: Chrome/Brave browser not found")
-                self.start_button.config(state=tk.DISABLED)
-            else:
-                browser_name = "Chrome" if "chrome" in config.get('browser_binary').lower() else "Brave"
-                self.log_message(f"{browser_name} found at: {config.get('browser_binary')}")
+        self.downloader = None
+        self.thread = None
 
-        except Exception as e:
-            self.log_message(f"Error checking requirements: {e}")
-            self.start_button.config(state=tk.DISABLED)
+        print("--- Steam Icon Downloader Initialized ---")
+        print("Ready to start.\n")
 
-    def log_message(self, message):
-        """Add message to log"""
-        timestamp = time.strftime("%H:%M:%S")
-        self.log_text.insert(tk.END, f"[{timestamp}] {message}\n")
-        self.log_text.see(tk.END)
-        self.root.update_idletasks()
+    # ── Helpers ───────────────────────────────────────────────────────────
 
-    def update_stats(self, key, value):
-        """Update statistics display"""
-        self.stats[key] = value
-        self.stats_labels[key].config(text=str(value))
+    def update_stats_ui(self, downloaded, left, retrying, errors):
+        self.lbl_downloaded.configure(text=f"Downloaded: {downloaded}")
+        self.lbl_left.configure(text=f"Left: {left}")
+        self.lbl_retrying.configure(text=f"Retrying: {retrying}")
+        self.lbl_errors.configure(text=f"Errors: {errors}")
 
-    def update_progress(self, current, total):
-        """Update progress bar"""
-        if total > 0:
-            percentage = (current / total) * 100
-            self.progress_var.set(percentage)
-        self.update_stats('processed', current)
-        self.update_stats('total', total)
+    def change_theme(self):
+        mode = "dark" if self.switch_theme.get() == 1 else "light"
+        customtkinter.set_appearance_mode(mode)
 
-    def update_current_app(self, appid, status):
-        """Update current app display"""
-        self.current_app_label.config(text=f"Processing: {appid}")
-        self.status_label.config(text=status)
+    def toggle_pause(self):
+        if not self.downloader:
+            return
+        if self.downloader.paused:
+            self.downloader.paused = False
+            self.btn_pause.configure(text="Pause", fg_color="#1f538d")
+            print("\n[PROGRAM RESUMED]\n")
+        else:
+            self.downloader.paused = True
+            self.btn_pause.configure(text="Resume", fg_color="#c2571a")
+            print("\n[PROGRAM PAUSED]\n")
+
+    # ── Download lifecycle ────────────────────────────────────────────────
 
     def start_download(self):
-        """Start the download process"""
-        if self.is_running:
-            return
+        self.btn_start.configure(state="disabled")
+        self.btn_pause.configure(state="normal", text="Pause", fg_color="#1f538d")
+        self.thread = threading.Thread(target=self.run_downloader, daemon=True)
+        self.thread.start()
 
-        self.is_running = True
-        self.start_button.config(state=tk.DISABLED)
-        self.stop_button.config(state=tk.NORMAL)
-        self.log_message("Starting Steam icon download...")
-
-        # Reset stats
-        for key in self.stats:
-            self.update_stats(key, 0)
-        self.progress_var.set(0)
-
-        # Start download in separate thread
-        download_thread = threading.Thread(target=self.run_download)
-        download_thread.daemon = True
-        download_thread.start()
-
-    def stop_download(self):
-        """Stop the download process"""
-        self.is_running = False
-        self.log_message("Stopping download...")
-        self.start_button.config(state=tk.NORMAL)
-        self.stop_button.config(state=tk.DISABLED)
-
-    def run_download(self):
-        """Run the download process"""
+    def run_downloader(self):
         try:
+            from steam_icon_downloader.downloader import SteamIconDownloader
+            from steam_icon_downloader.config import Config
             config = Config()
-            downloader = SteamIconDownloader(config)
+            self.downloader = SteamIconDownloader(config)
+            self.downloader.stats_callback = lambda d, l, r, e: self.after(
+                0, self.update_stats_ui, d, l, r, e
+            )
 
-            # Override the process_app method to update GUI
-            original_process_app = downloader.process_app
+            print("\nDetecting browser binary...")
+            binary = self.downloader.detect_browser_binary()
+            print(f"Detected binary: {binary}")
 
-            def gui_process_app(driver, appid):
-                if not self.is_running:
-                    return
+            print("\nScanning Steam libraries...")
+            for lib in self.downloader.get_libraries():
+                print(f"  Library: {lib}")
 
-                self.update_current_app(appid, "Checking...")
-                result = original_process_app(driver, appid)
+            print("\nScanning app IDs...")
+            appids = self.downloader.get_appids()
+            print(f"  Found {len(appids)} games")
 
-                # Update stats based on result
-                if "Skip" in result:
-                    self.update_stats('skipped', self.stats['skipped'] + 1)
-                    self.update_current_app(appid, "Skipped (already exists)")
-                elif "OK" in result:
-                    self.update_stats('downloaded', self.stats['downloaded'] + 1)
-                    self.update_current_app(appid, "Downloaded successfully")
-                elif "Fail" in result:
-                    self.update_stats('errors', self.stats['errors'] + 1)
-                    self.update_current_app(appid, "Failed to find icon")
-                else:
-                    self.update_stats('errors', self.stats['errors'] + 1)
-                    self.update_current_app(appid, "Error occurred")
-
-                return result
-
-            downloader.process_app = gui_process_app
-
-            # Get app list
-            appids = downloader.get_appids()
-            self.update_stats('total', len(appids))
-            self.log_message(f"Found {len(appids)} games")
-
-            if not appids:
-                self.log_message("No games found!")
-                return
-
-            # Run the downloader
-            downloader.run()
+            selected_browser = self.browser_var.get()
+            self.downloader.run(force_browser_name=selected_browser)
 
         except Exception as e:
-            self.log_message(f"Error during download: {e}")
             import traceback
-            self.log_message(traceback.format_exc())
+            print(f"\nCRITICAL ERROR: {e}")
+            traceback.print_exc()
         finally:
-            self.is_running = False
-            self.root.after(0, lambda: self.start_button.config(state=tk.NORMAL))
-            self.root.after(0, lambda: self.stop_button.config(state=tk.DISABLED))
-            self.log_message("Download process completed")
+            self.btn_start.configure(state="normal")
+            self.btn_pause.configure(state="disabled", text="Pause", fg_color="gray")
+            self.downloader = None
+
+    def on_closing(self):
+        print("Closing application...")
+        if self.downloader:
+            self.downloader.stop_requested = True
+        self.destroy()
 
 
 def main():
-    root = tk.Tk()
-    app = SteamIconDownloaderGUI(root)
-    root.mainloop()
+    customtkinter.set_appearance_mode("dark")
+    customtkinter.set_default_color_theme("blue")
+    app = App()
+    app.protocol("WM_DELETE_WINDOW", app.on_closing)
+    app.mainloop()
 
 
 if __name__ == "__main__":
