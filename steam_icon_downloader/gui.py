@@ -10,7 +10,8 @@ class TextboxRedirector:
         self.original_stdout = sys.stdout
 
     def write(self, string):
-        self.original_stdout.write(string)
+        if self.original_stdout is not None:
+            self.original_stdout.write(string)
         self.textbox.after(0, lambda s=string: self._insert(s))
         with open(self.file_path, "a", encoding="utf-8") as f:
             f.write(string)
@@ -22,7 +23,8 @@ class TextboxRedirector:
         self.textbox.configure(state="disabled")
 
     def flush(self):
-        self.original_stdout.flush()
+        if self.original_stdout is not None:
+            self.original_stdout.flush()
 
 
 class App(customtkinter.CTk):
