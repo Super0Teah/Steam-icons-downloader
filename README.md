@@ -1,80 +1,63 @@
 # Steam Icon Downloader
 
-Automated tool to download Steam game icons from SteamDB, with a modern dark-mode GUI.
+Descarga automática de iconos desde SteamDB. Ahora funciona como programa normal (CLI).
 
-**Just for clarification this is MADE WITH AI**
+**Nota:** Este repositorio fue trabajado con ayuda de IA.
 
-## Features
+## Cambios principales
 
-- **Broad browser support** — auto-detects Chrome, Edge, Opera, Opera GX, Vivaldi, Thorium, Chromium, and Yandex. Choose manually from the GUI dropdown.
-- **Cloudflare bypass** — automatically handles Turnstile challenges with randomized human-like delays.
-- **Skip logic** — reads a local history cache on startup and skips games already downloaded, so resuming a run is instant.
-- **Adaptive retry queue** — failed downloads are automatically re-queued up to 3 times before being marked as an error.
-- **Live statistics** — real-time counters for Downloaded, Left, Retrying, and Errors shown directly in the GUI.
-- **Pause / Resume** — pause the scraper mid-run without losing progress; the current game finishes before sleeping.
-- **Graceful disconnect** — closing the browser window mid-run cleanly stops the session and re-enables the Start button.
-- **Dark / Light theme** — toggle with a single switch; defaults to dark.
-- **Cross-platform** — Windows, Linux, and macOS paths are all handled. (In theory)
+- Se removió la UI web y los archivos de `templates/static/web_server/desktop_app`.
+- Backup completo creado en: `/workspaces/Steam-icons-downloader-backup`.
+- Punto de entrada: `main.py` (modo consola).
 
-## Quick Start
+## Uso rápido
 
-### Option 1: Pre-built Executable (Windows)
-
-Download `SteamIconDownloader.exe` from the [Releases](../../releases) page and double-click to run.
-
-### Option 2: From Source
+1. Instala dependencias:
 
 ```bash
-# Clone the repository
-git clone https://github.com/super0teah/steam-icons-downloader.git
-cd steam-icon-downloader
-
-# Install dependencies
 pip install -r requirements.txt
-
-# Launch GUI
-python gui_main.py
 ```
 
-## Building the Executable
-
-See [BUILD.md](BUILD.md) for full instructions.
+2. Ejecuta el programa:
 
 ```bash
-pip install -r requirements.txt
+python main.py
+```
+
+## Compilar ejecutable
+
+Usa `build.py` (PyInstaller) para generar un binario "onefile".
+
+```bash
+pip install pyinstaller
 python build.py
-# → dist/SteamIconDownloader.exe
 ```
 
-## Configuration
+Nota: en este entorno la ejecución de PyInstaller falló con el error "Python was built without a shared library". Para generar un `.exe` de Windows recomendamos:
 
-Config is created automatically on first run at:
+- Ejecutar `build.py` en una máquina Windows con PyInstaller.
+- O configurar un workflow de GitHub Actions con `runs-on: windows-latest` para compilar automáticamente.
+
+Si quieres, preparo el workflow y lo subo.
+
+## Configuración
 
 - **Windows:** `%USERPROFILE%\.steam-icon-downloader\config.json`
 - **Linux / macOS:** `~/.steam-icon-downloader/config.json`
 
-You can edit it manually to override `steam_path` or `browser_binary` if auto-detection misses your setup.
+Edita `config.json` para ajustar `steam_path` o `browser_binary`.
 
-## Output
+## Salida
 
-Icons are saved directly to your Steam games icon folder:
+Los iconos se guardan en la ruta configurada en `config.json`.
 
-- **Windows:** `C:\Program Files (x86)\Steam\steam\games\`
+## Backup
 
-## Requirements
+La copia completa del proyecto antes de eliminar la UI web está en:
 
-- Python 3.10+
-- A Chromium-based browser (Chrome, Edge, Opera, etc.)
-- Internet connection
-
-## Troubleshooting
-
-| Problem | Fix |
-|---|---|
-| Browser not found | Select a specific browser from the dropdown or check that it's installed |
-| Steam not found | Edit `steam_path` in `config.json` manually |
-| WebDriver error | The app downloads drivers automatically; make sure you're online on first run |
-| Icons saving to wrong folder | Run the executable as Administrator if Steam is installed in Program Files |
+```
+/workspaces/Steam-icons-downloader-backup
+```
 
 ## License
 

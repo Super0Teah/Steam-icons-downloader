@@ -15,11 +15,13 @@ def build_executable(entry_point, name, windowed=True):
 
     print(f"Building {name}...")
 
+    add_data = f"{project_root}/steam_icon_downloader{os.pathsep}steam_icon_downloader"
+
     cmd = [
         sys.executable, "-m", "PyInstaller",
         "--onefile",
         f"--name={name}",
-        f"--add-data={project_root}/steam_icon_downloader;steam_icon_downloader",
+        f"--add-data={add_data}",
         "--hidden-import=selenium",
         "--hidden-import=selenium.webdriver",
         "--hidden-import=selenium.webdriver.common",
@@ -27,10 +29,6 @@ def build_executable(entry_point, name, windowed=True):
         "--hidden-import=webdriver_manager",
         "--hidden-import=webdriver_manager.chrome",
         "--hidden-import=webdriver_manager.microsoft",
-        "--hidden-import=customtkinter",
-        "--hidden-import=tkinter",
-        "--hidden-import=tkinter.ttk",
-        "--collect-all=customtkinter",
     ]
 
     if windowed:
@@ -55,7 +53,8 @@ def build_executable(entry_point, name, windowed=True):
 def main():
     print("Steam Icon Downloader — Build Script\n")
 
-    ok = build_executable("gui_main.py", "SteamIconDownloader", windowed=True)
+    # Build the CLI entrypoint `main.py` as a console application
+    ok = build_executable("main.py", "SteamIconDownloader", windowed=False)
 
     if ok:
         print("\nAll done! Executable is in dist/")

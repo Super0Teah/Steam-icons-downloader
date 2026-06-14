@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Steam Icon Downloader</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <!-- Glowing background elements -->
+        <div class="glow-orb glow-1"></div>
+        <div class="glow-orb glow-2"></div>
+        <div class="glow-orb glow-3"></div>
+        
+        <!-- Header -->
+        <header class="header">
+            <div class="header-content">
+                <h1 class="title">
+                    <span class="steam-icon">🎮</span>
+                    <span>STEAM ICON</span>
+                    <span class="highlight">DOWNLOADER</span>
+                </h1>
+                <p class="subtitle">Automated game icon acquisition from SteamDB</p>
+            </div>
+        </header>
+
+        <!-- Main content -->
+        <main class="main-content">
+            <!-- Control Panel -->
+            <section class="control-panel">
+                <div class="panel-header">
+                    <h2>Control Panel</h2>
+                    <span class="status-indicator" id="statusIndicator">Idle</span>
+                </div>
+
+                <div class="control-grid">
+                    <!-- Browser Selection -->
+                    <div class="control-item">
+                        <label for="browserSelect">Browser Engine</label>
+                        <select id="browserSelect" class="input-field">
+                            <option value="Auto-detect">Auto-detect</option>
+                            <option value="chrome">Chrome</option>
+                            <option value="brave">Brave</option>
+                            <option value="edge">Microsoft Edge</option>
+                            <option value="opera">Opera</option>
+                            <option value="opera_gx">Opera GX</option>
+                            <option value="vivaldi">Vivaldi</option>
+                            <option value="thorium">Thorium</option>
+                            <option value="chromium">Chromium</option>
+                            <option value="yandex">Yandex</option>
+                        </select>
+                    </div>
+
+                    <!-- Action Buttons -->
+                    <div class="button-group">
+                        <button id="startBtn" class="btn btn-primary glow-btn">
+                            <span class="btn-icon">▶</span>
+                            <span>Launch Downloader</span>
+                        </button>
+                        <button id="pauseBtn" class="btn btn-warning" disabled>
+                            <span class="btn-icon">⏸</span>
+                            <span id="pauseText">Pause</span>
+                        </button>
+                        <button id="stopBtn" class="btn btn-danger" disabled>
+                            <span class="btn-icon">⊗</span>
+                            <span>Stop</span>
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Statistics Display -->
+            <section class="stats-panel">
+                <div class="stats-grid">
+                    <div class="stat-card stat-downloaded">
+                        <div class="stat-value" id="statDownloaded">0</div>
+                        <div class="stat-label">Downloaded</div>
+                        <div class="stat-bar">
+                            <div class="stat-bar-fill" id="downloadedBar"></div>
+                        </div>
+                    </div>
+
+                    <div class="stat-card stat-left">
+                        <div class="stat-value" id="statLeft">0</div>
+                        <div class="stat-label">Remaining</div>
+                        <div class="stat-bar">
+                            <div class="stat-bar-fill" id="leftBar"></div>
+                        </div>
+                    </div>
+
+                    <div class="stat-card stat-retrying">
+                        <div class="stat-value" id="statRetrying">0</div>
+                        <div class="stat-label">Retrying</div>
+                        <div class="stat-bar">
+                            <div class="stat-bar-fill" id="retryingBar"></div>
+                        </div>
+                    </div>
+
+                    <div class="stat-card stat-errors">
+                        <div class="stat-value" id="statErrors">0</div>
+                        <div class="stat-label">Errors</div>
+                        <div class="stat-bar">
+                            <div class="stat-bar-fill" id="errorsBar"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Overall Progress -->
+                <div class="progress-container">
+                    <div class="progress-info">
+                        <span id="progressText">0 / 0 games processed</span>
+                    </div>
+                    <div class="progress-bar-container">
+                        <div class="progress-bar" id="overallProgress"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Live Log Console -->
+            <section class="log-panel">
+                <div class="log-header">
+                    <h2>Live Console</h2>
+                    <button id="clearLogBtn" class="btn-small">Clear</button>
+                </div>
+                <div class="log-console" id="logConsole">
+                    <div class="log-entry log-info">--- Steam Icon Downloader Ready ---</div>
+                    <div class="log-entry log-info">Press "Launch Downloader" to begin.</div>
+                </div>
+            </section>
+        </main>
+
+        <!-- Footer -->
+        <footer class="footer">
+            <p>Steam Icon Downloader • Made with ❤️ by AI</p>
+        </footer>
+    </div>
+
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>
